@@ -120,6 +120,85 @@ CREATE TABLE users (
     expect(index.unique, isTrue);
     expect(index.indexedColumns, hasLength(2));
   });
+
+  test('restores getter name for column whose SQL name is a reserved keyword',
+      () async {
+    // Regression test: when a column uses .named('break') to give it a SQL
+    // name that is a Dart reserved keyword, the entity JSON stores the correct
+    // getter_name ("breakDuration").  _processFromSql used to ignore that and
+    // derive the Dart name from the SQL name, producing "get break" which is
+    // invalid Dart.
+    final reader = await SchemaReader.readJson(
+      json.decode('''
+{
+    "_meta": {
+        "description": "This file contains a serialized version of schema entities for drift.",
+        "version": "1.3.0"
+    },
+    "options": {
+        "store_date_time_values_as_text": false
+    },
+    "entities": [
+        {
+            "id": 0,
+            "references": [],
+            "type": "table",
+            "data": {
+                "name": "time_entries",
+                "was_declared_in_moor": false,
+                "columns": [
+                    {
+                        "name": "id",
+                        "getter_name": "id",
+                        "moor_type": "int",
+                        "nullable": false,
+                        "customConstraints": null,
+                        "defaultConstraints": "NOT NULL PRIMARY KEY AUTOINCREMENT",
+                        "default_dart": null,
+                        "default_client_dart": null,
+                        "dsl_features": ["auto-increment"]
+                    },
+                    {
+                        "name": "break",
+                        "getter_name": "breakDuration",
+                        "moor_type": "real",
+                        "nullable": false,
+                        "customConstraints": null,
+                        "defaultConstraints": "NOT NULL",
+                        "default_dart": null,
+                        "default_client_dart": null,
+                        "dsl_features": []
+                    }
+                ],
+                "is_virtual": false,
+                "without_rowid": false
+            }
+        }
+    ],
+    "fixed_sql": [
+        {
+            "name": "time_entries",
+            "sql": [
+                {
+                    "dialect": "sqlite",
+                    "sql": "CREATE TABLE \\"time_entries\\" (\\"id\\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \\"break\\" REAL NOT NULL);"
+                }
+            ]
+        }
+    ]
+}
+''') as Map<String, Object?>,
+    );
+
+    final table = reader.entities.whereType<DriftTable>().first;
+    final breakColumn = table.columnBySqlName['break']!;
+    expect(
+      breakColumn.nameInDart,
+      'breakDuration',
+      reason:
+          'getter name from entity JSON must be used, not the SQL-derived "break"',
+    );
+  });
 }
 
 Future<List<DriftElement>> _analyzeAndSerialize(String source) async {

@@ -421,6 +421,30 @@ class SchemaReader {
       }
     }
 
+    // Build {tableName: {sqlColumnName: dartGetterName}} from entities so that
+    // columns using .named() to override the SQL name (e.g. a column whose SQL
+    // name is a Dart reserved word) keep their correct getter name after we
+    // reconstruct elements purely from the CREATE TABLE SQL below.
+    final entityGetterNames = <String, Map<String, String>>{};
+    for (final entity in entities.cast<Map<String, Object?>>()) {
+      if (entity['type'] == 'table') {
+        final data = entity['data'] as Map<String, Object?>;
+        final tableName = data['name'] as String?;
+        final columns = data['columns'] as List<dynamic>?;
+        if (tableName != null && columns != null) {
+          final colMap = <String, String>{};
+          for (final col in columns.cast<Map<String, Object?>>()) {
+            final sqlName = col['name'] as String?;
+            final getterName = col['getter_name'] as String?;
+            if (sqlName != null && getterName != null) {
+              colMap[sqlName] = getterName;
+            }
+          }
+          entityGetterNames[tableName] = colMap;
+        }
+      }
+    }
+
     final elements = await extractDriftElementsFromSql(sql);
     for (final (i, element) in elements.indexed) {
       if (element is DriftTable) {
@@ -430,6 +454,36 @@ class SchemaReader {
           ..baseDartName = pascalCase
           ..fixedEntityInfoName = pascalCase
           ..nameOfRowClass = '${pascalCase}Data';
+
+        // Restore Dart getter names for columns where .named() was used to
+        // override the SQL column name.  The SQL-derived nameInDart would be
+        // the camelCase of the SQL name (e.g. "break"), which may be a Dart
+        // reserved keyword.  The entity JSON always carries the correct name.
+        final tableGetters = entityGetterNames[element.id.name];
+        if (tableGetters != null) {
+          for (var j = 0; j < element.columns.length; j++) {
+            final column = element.columns[j];
+            final dartName = tableGetters[column.nameInSql];
+            if (dartName != null && dartName != column.nameInDart) {
+              element.columns[j] = DriftColumn(
+                sqlType: column.sqlType,
+                nullable: column.nullable,
+                nameInSql: column.nameInSql,
+                nameInDart: dartName,
+                declaration: column.declaration,
+                isImplicitRowId: column.isImplicitRowId,
+                typeConverter: column.typeConverter,
+                clientDefaultCode: column.clientDefaultCode,
+                defaultArgument: column.defaultArgument,
+                overriddenJsonName: column.overriddenJsonName,
+                documentationComment: column.documentationComment,
+                constraints: column.constraints,
+                customConstraints: column.customConstraints,
+                referenceName: column.referenceName,
+              )..owner = element;
+            }
+          }
+        }
       } else if (element is DriftView) {
         for (final entity in entities.cast<Map<String, Object?>>()) {
           if (entity['type'] == 'view') {
